@@ -13,6 +13,11 @@ from core.mask_utils import (
     create_mask_overlay,
 )
 
+from core.mask_editor import apply_brush
+import threading
+
+from core.wall_segmenter import WallSegmenter
+
 
 class RoomDesignerApp(ctk.CTk):
     def __init__(self):
@@ -41,14 +46,26 @@ class RoomDesignerApp(ctk.CTk):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
 
+        # تنظیمات ویرایش ماسک
+        self.edit_mode = "pan"
+        self.brush_radius = 15
+        self.brush_active = False
+        self.last_brush_position = None
+
+        # موتور تشخیص دیوار
+        self.segmenter = WallSegmenter()
+        self.is_segmenting = False
+
         self._create_header()
+        self._create_edit_toolbar()
         self._create_toolbar()
         self._create_preview()
 
         self.current_mask = None
+        self.initial_mask = None
 
     def _create_header(self):
-        """ساخت سربرگ نرم‌افزار."""
+        """ساخت سربرگ راست‌چین نرم‌افزار."""
 
         header = ctk.CTkFrame(self, corner_radius=12)
         header.grid(row=0, column=0, padx=18, pady=(18, 10), sticky="ew")
@@ -59,42 +76,141 @@ class RoomDesignerApp(ctk.CTk):
             header,
             text="Room Designer",
             font=ctk.CTkFont(size=24, weight="bold"),
+            anchor="e",
         )
-        title.grid(row=0, column=0, padx=18, pady=(14, 2), sticky="w")
+        title.grid(row=0, column=0, padx=18, pady=(14, 2), sticky="e")
 
         subtitle = ctk.CTkLabel(
             header,
             text="شبیه‌سازی رنگ‌آمیزی و کاغذ دیواری اتاق",
             font=ctk.CTkFont(size=13),
+            anchor="e",
         )
-        subtitle.grid(row=1, column=0, padx=18, pady=(0, 14), sticky="w")
+        subtitle.grid(row=1, column=0, padx=18, pady=(0, 14), sticky="e")
 
     def _create_toolbar(self):
-        """ساخت نوار ابزار."""
+        """ساخت نوار ابزار راست‌چین."""
 
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
-        toolbar.grid(row=2, column=0, padx=18, pady=(0, 12), sticky="ew")
+        toolbar.grid(row=3, column=0, padx=18, pady=(0, 12), sticky="ew")
 
         self.load_button = ctk.CTkButton(
             toolbar, text="بارگذاری تصویر اتاق", command=self.open_image
         )
-        self.load_button.pack(side="left")
+        self.load_button.pack(side="right")
 
         self.reset_button = ctk.CTkButton(
             toolbar, text="بازنشانی نمایش", command=self.reset_view, state="disabled"
         )
-        self.reset_button.pack(side="left", padx=8)
+        self.reset_button.pack(side="right", padx=8)
 
-        self.mask_button = ctk.CTkButton(
+        self.status_label = ctk.CTkLabel(
+            toolbar, text="هنوز تصویری بارگذاری نشده است", anchor="w"
+        )
+        self.status_label.pack(side="left", padx=8)
+
+    def _create_edit_toolbar(self):
+        """ساخت نوار ابزار اصلاح دستی ماسک."""
+
+        toolbar = ctk.CTkFrame(self, corner_radius=10)
+        toolbar.grid(
+            row=2,
+            column=0,
+            padx=18,
+            pady=(0, 8),
+            sticky="ew",
+        )
+
+        self.segment_button = ctk.CTkButton(
             toolbar,
-            text="نمایش ماسک آزمایشی",
-            command=self.toggle_test_mask,
+            text="تشخیص خودکار دیوارها",
+            width=150,
+            command=self.start_segmentation,
             state="disabled",
         )
-        self.mask_button.pack(side="left", padx=8)
+        self.segment_button.pack(side="right", padx=5, pady=8)
 
-        self.status_label = ctk.CTkLabel(toolbar, text="هنوز تصویری بارگذاری نشده است")
-        self.status_label.pack(side="right", padx=8)
+        self.pan_mode_button = ctk.CTkButton(
+            toolbar,
+            text="جابه‌جایی تصویر",
+            width=120,
+            command=lambda: self._set_edit_mode("pan"),
+            state="disabled",
+        )
+        self.pan_mode_button.pack(side="right", padx=5, pady=8)
+
+        self.add_brush_button = ctk.CTkButton(
+            toolbar,
+            text="افزودن به ماسک",
+            width=120,
+            command=lambda: self._set_edit_mode("add"),
+            state="disabled",
+        )
+        self.add_brush_button.pack(side="right", padx=5, pady=8)
+
+        self.erase_brush_button = ctk.CTkButton(
+            toolbar,
+            text="پاک کردن از ماسک",
+            width=130,
+            command=lambda: self._set_edit_mode("erase"),
+            state="disabled",
+        )
+        self.erase_brush_button.pack(side="right", padx=5, pady=8)
+
+        self.save_mask_button = ctk.CTkButton(
+            toolbar,
+            text="ذخیره ماسک",
+            width=100,
+            command=self.save_mask,
+            state="disabled",
+        )
+        self.save_mask_button.pack(side="right", padx=5, pady=8)
+
+        self.reset_mask_button = ctk.CTkButton(
+            toolbar,
+            text="بازنشانی ماسک",
+            width=110,
+            command=self.reset_mask,
+            state="disabled",
+        )
+        self.reset_mask_button.pack(side="right", padx=5, pady=8)
+
+        self.brush_size_label = ctk.CTkLabel(
+            toolbar,
+            text=f"اندازه قلم: {self.brush_radius}",
+        )
+        self.brush_size_label.pack(side="right", padx=(18, 5))
+
+        self.brush_size_slider = ctk.CTkSlider(
+            toolbar,
+            from_=1,
+            to=100,
+            number_of_steps=99,
+            width=150,
+            command=self._on_brush_size_change,
+            state="disabled",
+        )
+        self.brush_size_slider.set(self.brush_radius)
+        self.brush_size_slider.pack(side="right", padx=5, pady=8)
+
+    def _set_edit_mode(self, mode):
+        """تغییر حالت کار با ماوس."""
+
+        if mode not in {"pan", "add", "erase"}:
+            return
+
+        self.edit_mode = mode
+        self.brush_active = False
+        self.last_brush_position = None
+
+        self.preview_canvas.configure(cursor="arrow" if mode == "pan" else "crosshair")
+
+    def _on_brush_size_change(self, value):
+        """تغییر شعاع قلم."""
+
+        self.brush_radius = int(float(value))
+
+        self.brush_size_label.configure(text=f"اندازه قلم: {self.brush_radius}")
 
     def _create_preview(self):
         """ساخت محیط نمایش تصویر."""
@@ -126,9 +242,9 @@ class RoomDesignerApp(ctk.CTk):
         self.preview_canvas.bind("<MouseWheel>", self._on_mouse_wheel)
 
         # کنترل Pan با کلیک و کشیدن موس
-        self.preview_canvas.bind("<ButtonPress-1>", self._start_pan)
-
-        self.preview_canvas.bind("<B1-Motion>", self._pan_image)
+        self.preview_canvas.bind("<ButtonPress-1>", self._on_canvas_press)
+        self.preview_canvas.bind("<B1-Motion>", self._on_canvas_drag)
+        self.preview_canvas.bind("<ButtonRelease-1>", self._on_canvas_release)
 
         # پشتیبانی از اسکرول در Linux
         self.preview_canvas.bind("<Button-4>", lambda event: self._zoom(event, 1.1))
@@ -161,11 +277,18 @@ class RoomDesignerApp(ctk.CTk):
 
             self.reset_button.configure(state="normal")
 
-            self.mask_button.configure(state="normal")
+            self.pan_mode_button.configure(state="normal")
+            self.add_brush_button.configure(state="normal")
+            self.erase_brush_button.configure(state="normal")
+            self.brush_size_slider.configure(state="normal")
+
+            self._set_edit_mode("pan")
 
             self._fit_image()
 
             self._update_status()
+
+            self.segment_button.configure(state="normal")
 
         except Exception as exc:
             messagebox.showerror("خطا در بارگذاری تصویر", str(exc))
@@ -342,12 +465,8 @@ class RoomDesignerApp(ctk.CTk):
                 int(width * 0.15) : int(width * 0.85),
             ] = 255
 
-            self.mask_button.configure(text="مخفی کردن ماسک")
-
         else:
             self.current_mask = None
-
-            self.mask_button.configure(text="نمایش ماسک آزمایشی")
 
         self._render_image()
 
@@ -358,3 +477,220 @@ class RoomDesignerApp(ctk.CTk):
             return self.original_image
 
         return create_mask_overlay(self.original_image, self.current_mask)
+
+    def _on_canvas_press(self, event):
+        """شروع عملیات متناسب با ابزار انتخاب‌شده."""
+
+        if self.original_image is None:
+            return
+
+        if self.edit_mode == "pan":
+            self._start_pan(event)
+
+        else:
+            self.brush_active = True
+            self.last_brush_position = None
+            self._paint_at_event(event)
+
+    def _on_canvas_drag(self, event):
+        """اجرای قلم یا جابه‌جایی تصویر هنگام کشیدن ماوس."""
+
+        if self.original_image is None:
+            return
+
+        if self.edit_mode == "pan":
+            self._pan_image(event)
+
+        elif self.brush_active:
+            self._paint_at_event(event)
+
+    def _on_canvas_release(self, event):
+        """پایان عملیات قلم."""
+
+        self.brush_active = False
+        self.last_brush_position = None
+
+    def _paint_at_event(self, event):
+        """اعمال قلم روی ماسک با درنظرگرفتن Zoom و Pan."""
+
+        if self.original_image is None:
+            return
+
+        # تبدیل مختصات Canvas به مختصات تصویر اصلی
+        image_x = int((event.x - self.offset_x) / self.scale)
+        image_y = int((event.y - self.offset_y) / self.scale)
+
+        width, height = self.original_image.size
+
+        # جلوگیری از نقاشی خارج از تصویر
+        if not (0 <= image_x < width and 0 <= image_y < height):
+            return
+
+        # ساخت ماسک خالی در صورت نیاز
+        if self.current_mask is None:
+            self.current_mask = create_empty_mask(self.original_image)
+
+        # تعیین حالت عملیات قلم
+        mode = self.edit_mode
+
+        # اتصال نقاط متوالی برای جلوگیری از ایجاد فاصله در مسیر قلم
+        if self.last_brush_position is not None:
+            last_x, last_y = self.last_brush_position
+
+            import math
+
+            distance = math.hypot(
+                image_x - last_x,
+                image_y - last_y,
+            )
+
+            steps = max(1, int(distance / max(1, self.brush_radius / 2)))
+
+            for step in range(1, steps + 1):
+                x = int(last_x + (image_x - last_x) * step / steps)
+                y = int(last_y + (image_y - last_y) * step / steps)
+
+                self.current_mask = apply_brush(
+                    self.current_mask,
+                    x=x,
+                    y=y,
+                    radius=self.brush_radius,
+                    mode=mode,
+                )
+
+        else:
+            self.current_mask = apply_brush(
+                self.current_mask,
+                x=image_x,
+                y=image_y,
+                radius=self.brush_radius,
+                mode=mode,
+            )
+
+        self.last_brush_position = (image_x, image_y)
+        self.save_mask_button.configure(state="normal")
+
+        # نمایش نتیجه جدید
+        self._render_image()
+
+    def start_segmentation(self):
+        """شروع تشخیص دیوارها در پس‌زمینه."""
+
+        if self.original_image is None or self.is_segmenting:
+            return
+
+        self.is_segmenting = True
+        self.segment_button.configure(
+            text="در حال تشخیص...",
+            state="disabled",
+        )
+        self.load_button.configure(state="disabled")
+
+        self.status_label.configure(text="در حال پردازش تصویر...")
+
+        self.segmentation_result = None
+        self.segmentation_error = None
+
+        self.segmentation_thread = threading.Thread(
+            target=self._run_segmentation,
+            daemon=True,
+        )
+        self.segmentation_thread.start()
+
+        self.after(100, self._check_segmentation)
+
+    def _run_segmentation(self):
+        """اجرای مدل خارج از Thread رابط کاربری."""
+
+        try:
+            result = self.segmenter.segment(self.original_image)
+            self.segmentation_result = result
+
+        except Exception as exc:
+            self.segmentation_error = str(exc)
+
+    def _check_segmentation(self):
+        """بررسی پایان پردازش و نمایش نتیجه."""
+
+        if self.segmentation_thread.is_alive():
+            self.after(100, self._check_segmentation)
+            return
+
+        self.is_segmenting = False
+
+        self.segment_button.configure(
+            text="تشخیص خودکار دیوارها",
+            state="normal",
+        )
+        self.load_button.configure(state="normal")
+
+        if self.segmentation_error is not None:
+            messagebox.showerror(
+                "خطا در تشخیص دیوارها",
+                self.segmentation_error,
+            )
+            self.status_label.configure(text="تشخیص دیوارها ناموفق بود.")
+            return
+
+        if self.segmentation_result is not None:
+            # نگهداری نسخه اصلی خروجی هوش مصنوعی
+            self.initial_mask = self.segmentation_result.copy()
+
+            # ماسک فعلی برای ویرایش دستی
+            self.current_mask = self.initial_mask.copy()
+
+            self.save_mask_button.configure(state="normal")
+            self.reset_mask_button.configure(state="normal")
+
+            self._render_image()
+
+            self.status_label.configure(text="تشخیص دیوارها با موفقیت انجام شد.")
+
+    def save_mask(self):
+        """ذخیره ماسک فعلی به‌صورت تصویر PNG."""
+
+        if self.current_mask is None:
+            messagebox.showwarning(
+                "ماسکی وجود ندارد",
+                "ابتدا دیوارها را تشخیص دهید یا ماسک را با قلم ایجاد کنید.",
+            )
+            return
+
+        file_path = filedialog.asksaveasfilename(
+            title="ذخیره ماسک دیوار",
+            defaultextension=".png",
+            filetypes=[("PNG Image", "*.png")],
+            initialfile="wall_mask.png",
+        )
+
+        if not file_path:
+            return
+
+        try:
+            Image.fromarray(self.current_mask).save(file_path)
+
+            messagebox.showinfo(
+                "ذخیره موفق",
+                "ماسک با موفقیت ذخیره شد.",
+            )
+
+        except Exception as exc:
+            messagebox.showerror(
+                "خطا در ذخیره ماسک",
+                str(exc),
+            )
+
+    def reset_mask(self):
+        """بازگرداندن ماسک به نتیجه اولیه SegFormer."""
+
+        if self.initial_mask is None:
+            return
+
+        self.current_mask = self.initial_mask.copy()
+
+        self._render_image()
+
+        messagebox.showinfo(
+            "بازنشانی ماسک",
+            "ماسک به نتیجه اولیه تشخیص هوشمند بازگشت.",
+        )
