@@ -18,6 +18,9 @@ import threading
 
 from core.wall_segmenter import WallSegmenter
 
+from tkinter import colorchooser
+from core.colorizer import colorize_wall
+
 
 class RoomDesignerApp(ctk.CTk):
     def __init__(self):
@@ -56,13 +59,19 @@ class RoomDesignerApp(ctk.CTk):
         self.segmenter = WallSegmenter()
         self.is_segmenting = False
 
-        self._create_header()
-        self._create_edit_toolbar()
-        self._create_toolbar()
-        self._create_preview()
-
         self.current_mask = None
         self.initial_mask = None
+
+        # تنظیمات رنگ‌آمیزی
+        self.selected_color = "#3498DB"
+        self.color_strength = 0.75
+        self.colorized_image = None
+        # ساخت رابط کاربری
+        self._create_header()
+        self._create_edit_toolbar()
+        self._create_color_toolbar()
+        self._create_toolbar()
+        self._create_preview()
 
     def _create_header(self):
         """ساخت سربرگ راست‌چین نرم‌افزار."""
@@ -193,6 +202,63 @@ class RoomDesignerApp(ctk.CTk):
         self.brush_size_slider.set(self.brush_radius)
         self.brush_size_slider.pack(side="right", padx=5, pady=8)
 
+    def _create_color_toolbar(self):
+        """ساخت پنل تنظیمات رنگ‌آمیزی دیوار."""
+
+        toolbar = ctk.CTkFrame(self, corner_radius=10)
+        toolbar.grid(
+            row=4,
+            column=0,
+            padx=18,
+            pady=(0, 8),
+            sticky="ew",
+        )
+
+        self.choose_color_button = ctk.CTkButton(
+            toolbar,
+            text=self.selected_color,
+            width=130,
+            fg_color=self.selected_color,
+            hover_color=self.selected_color,
+            command=self.choose_wall_color,
+            state="disabled",
+        )
+        self.choose_color_button.pack(side="right", padx=8, pady=8)
+
+        self.strength_label = ctk.CTkLabel(
+            toolbar,
+            text="شدت رنگ: 75%",
+        )
+        self.strength_label.pack(side="right", padx=(15, 5))
+
+        self.strength_slider = ctk.CTkSlider(
+            toolbar,
+            from_=0,
+            to=100,
+            number_of_steps=100,
+            width=160,
+            command=self._on_strength_change,
+            state="disabled",
+        )
+        self.strength_slider.set(75)
+        self.strength_slider.pack(side="right", padx=5, pady=8)
+
+        self.colorize_button = ctk.CTkButton(
+            toolbar,
+            text="اعمال رنگ روی دیوار",
+            command=self.colorize_current_mask,
+            state="disabled",
+        )
+        self.colorize_button.pack(side="right", padx=8, pady=8)
+
+        self.save_image_button = ctk.CTkButton(
+            toolbar,
+            text="ذخیره تصویر نهایی",
+            command=self.save_final_image,
+            state="disabled",
+        )
+        self.save_image_button.pack(side="right", padx=8, pady=8)
+
     def _set_edit_mode(self, mode):
         """تغییر حالت کار با ماوس."""
 
@@ -270,6 +336,10 @@ class RoomDesignerApp(ctk.CTk):
             image = load_image(file_path)
 
             self.original_image = image
+
+            self.current_mask = None
+            self.initial_mask = None
+            self.colorized_image = None
 
             self.preview_canvas.delete(self.placeholder_id)
 
@@ -471,12 +541,18 @@ class RoomDesignerApp(ctk.CTk):
         self._render_image()
 
     def _get_display_image(self):
-        """انتخاب تصویر اصلی یا تصویر دارای ماسک."""
+        """انتخاب تصویر مناسب برای نمایش."""
+
+        if self.colorized_image is not None:
+            return self.colorized_image
 
         if self.current_mask is None:
             return self.original_image
 
-        return create_mask_overlay(self.original_image, self.current_mask)
+        return create_mask_overlay(
+            self.original_image,
+            self.current_mask,
+        )
 
     def _on_canvas_press(self, event):
         """شروع عملیات متناسب با ابزار انتخاب‌شده."""
@@ -569,6 +645,9 @@ class RoomDesignerApp(ctk.CTk):
 
         self.last_brush_position = (image_x, image_y)
         self.save_mask_button.configure(state="normal")
+        self.colorize_button.configure(state="normal")
+
+        self.colorized_image = None
 
         # نمایش نتیجه جدید
         self._render_image()
@@ -639,6 +718,12 @@ class RoomDesignerApp(ctk.CTk):
             # ماسک فعلی برای ویرایش دستی
             self.current_mask = self.initial_mask.copy()
 
+            self.colorized_image = None
+
+            self.choose_color_button.configure(state="normal")
+            self.strength_slider.configure(state="normal")
+            self.colorize_button.configure(state="normal")
+
             self.save_mask_button.configure(state="normal")
             self.reset_mask_button.configure(state="normal")
 
@@ -694,3 +779,91 @@ class RoomDesignerApp(ctk.CTk):
             "بازنشانی ماسک",
             "ماسک به نتیجه اولیه تشخیص هوشمند بازگشت.",
         )
+
+    def choose_wall_color(self):
+        """باز کردن پنجره انتخاب رنگ."""
+
+        result = colorchooser.askcolor(
+            color=self.selected_color,
+            title="انتخاب رنگ دیوار",
+        )
+
+        if result[1] is None:
+            return
+
+        self.selected_color = result[1]
+
+        self.choose_color_button.configure(
+            text=self.selected_color,
+            fg_color=self.selected_color,
+            hover_color=self.selected_color,
+        )
+
+    def _on_strength_change(self, value):
+        """تغییر شدت رنگ‌آمیزی."""
+
+        self.color_strength = float(value) / 100
+
+        percentage = int(float(value))
+
+        self.strength_label.configure(text=f"شدت رنگ: {percentage}%")
+
+    def colorize_current_mask(self):
+        """رنگ‌آمیزی دیوار بر اساس ماسک فعلی."""
+
+        if self.original_image is None or self.current_mask is None:
+            messagebox.showwarning(
+                "ماسک موجود نیست",
+                "ابتدا دیوارها را تشخیص دهید یا با قلم انتخاب کنید.",
+            )
+            return
+
+        try:
+            self.colorized_image = colorize_wall(
+                image=self.original_image,
+                mask=self.current_mask,
+                color=self.selected_color,
+                strength=self.color_strength,
+            )
+
+            self.save_image_button.configure(state="normal")
+
+            self._render_image()
+
+            self.status_label.configure(text="رنگ‌آمیزی دیوار با موفقیت انجام شد.")
+
+        except Exception as exc:
+            messagebox.showerror(
+                "خطا در رنگ‌آمیزی",
+                str(exc),
+            )
+
+    def save_final_image(self):
+        """ذخیره تصویر نهایی رنگ‌آمیزی‌شده."""
+
+        if self.colorized_image is None:
+            messagebox.showwarning(
+                "تصویری وجود ندارد", "ابتدا رنگ‌آمیزی را انجام دهید."
+            )
+            return
+
+        file_path = filedialog.asksaveasfilename(
+            title="ذخیره تصویر نهایی",
+            defaultextension=".png",
+            filetypes=[
+                ("PNG Image", "*.png"),
+                ("JPEG Image", "*.jpg"),
+            ],
+            initialfile="room_design.png",
+        )
+
+        if not file_path:
+            return
+
+        try:
+            self.colorized_image.save(file_path)
+
+            messagebox.showinfo("ذخیره موفق", "تصویر نهایی با موفقیت ذخیره شد.")
+
+        except Exception as exc:
+            messagebox.showerror("خطا در ذخیره تصویر", str(exc))
