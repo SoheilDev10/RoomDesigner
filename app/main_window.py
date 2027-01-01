@@ -307,6 +307,15 @@ class RoomDesignerApp(ctk.CTk):
         )
         self.apply_wallpaper_button.pack(side="right", padx=8, pady=8)
 
+        # ذخیره تصویر نهایی
+        self.save_image_button = ctk.CTkButton(
+            toolbar,
+            text="ذخیره تصویر نهایی",
+            command=self.save_final_image,
+            state="disabled",
+        )
+        self.save_image_button.pack(side="right", padx=8, pady=8)
+
     def _set_edit_mode(self, mode):
         """تغییر حالت کار با ماوس."""
 
@@ -869,6 +878,7 @@ class RoomDesignerApp(ctk.CTk):
             return
 
         try:
+            self.wallpaper_result = None
             self.colorized_image = colorize_wall(
                 image=self.original_image,
                 mask=self.current_mask,
@@ -876,6 +886,8 @@ class RoomDesignerApp(ctk.CTk):
                 strength=self.color_strength,
             )
 
+            self.save_image_button.configure(state="normal")
+            
             self.save_image_button.configure(state="normal")
 
             self._render_image()
@@ -889,11 +901,18 @@ class RoomDesignerApp(ctk.CTk):
             )
 
     def save_final_image(self):
-        """ذخیره تصویر نهایی رنگ‌آمیزی‌شده."""
+        """ذخیره تصویر نهایی رنگ‌آمیزی یا کاغذدیواری."""
 
-        if self.colorized_image is None:
+        if self.wallpaper_result is not None:
+            final_image = self.wallpaper_result
+
+        elif self.colorized_image is not None:
+            final_image = self.colorized_image
+
+        else:
             messagebox.showwarning(
-                "تصویری وجود ندارد", "ابتدا رنگ‌آمیزی را انجام دهید."
+                "تصویری وجود ندارد",
+                "ابتدا رنگ‌آمیزی یا اعمال کاغذدیواری را انجام دهید.",
             )
             return
 
@@ -911,7 +930,7 @@ class RoomDesignerApp(ctk.CTk):
             return
 
         try:
-            self.colorized_image.save(file_path)
+            final_image.save(file_path)
 
             messagebox.showinfo("ذخیره موفق", "تصویر نهایی با موفقیت ذخیره شد.")
 
@@ -1004,6 +1023,7 @@ class RoomDesignerApp(ctk.CTk):
             return
 
         try:
+            self.colorized_image = None
             self.wallpaper_result = apply_wallpaper(
                 image=self.original_image,
                 mask=self.current_mask,
@@ -1011,7 +1031,7 @@ class RoomDesignerApp(ctk.CTk):
                 strength=1.0,
                 tile_scale=0.35,
             )
-
+            self.save_image_button.configure(state="normal")
             self._render_image()
 
             self.status_label.configure(text="کاغذدیواری با موفقیت روی دیوار اعمال شد.")
