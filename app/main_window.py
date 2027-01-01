@@ -66,6 +66,13 @@ class RoomDesignerApp(ctk.CTk):
         self.selected_color = "#3498DB"
         self.color_strength = 0.75
         self.colorized_image = None
+
+        # حالت طراحی دیوار
+        self.design_mode = tk.StringVar(value="color")
+
+        # تصویر طرح کاغذدیواری
+        self.wallpaper_image = None
+
         # ساخت رابط کاربری
         self._create_header()
         self._create_edit_toolbar()
@@ -203,7 +210,7 @@ class RoomDesignerApp(ctk.CTk):
         self.brush_size_slider.pack(side="right", padx=5, pady=8)
 
     def _create_color_toolbar(self):
-        """ساخت پنل تنظیمات رنگ‌آمیزی دیوار."""
+        """ساخت پنل انتخاب حالت طراحی دیوار."""
 
         toolbar = ctk.CTkFrame(self, corner_radius=10)
         toolbar.grid(
@@ -214,10 +221,31 @@ class RoomDesignerApp(ctk.CTk):
             sticky="ew",
         )
 
+        # انتخاب حالت رنگ
+        self.color_mode_radio = ctk.CTkRadioButton(
+            toolbar,
+            text="رنگ",
+            variable=self.design_mode,
+            value="color",
+            command=self._on_design_mode_change,
+        )
+        self.color_mode_radio.pack(side="right", padx=10, pady=12)
+
+        # انتخاب حالت کاغذدیواری
+        self.wallpaper_mode_radio = ctk.CTkRadioButton(
+            toolbar,
+            text="کاغذدیواری",
+            variable=self.design_mode,
+            value="wallpaper",
+            command=self._on_design_mode_change,
+        )
+        self.wallpaper_mode_radio.pack(side="right", padx=10, pady=12)
+
+        # انتخاب رنگ
         self.choose_color_button = ctk.CTkButton(
             toolbar,
             text=self.selected_color,
-            width=130,
+            width=110,
             fg_color=self.selected_color,
             hover_color=self.selected_color,
             command=self.choose_wall_color,
@@ -225,39 +253,48 @@ class RoomDesignerApp(ctk.CTk):
         )
         self.choose_color_button.pack(side="right", padx=8, pady=8)
 
+        # شدت رنگ
         self.strength_label = ctk.CTkLabel(
             toolbar,
             text="شدت رنگ: 75%",
         )
-        self.strength_label.pack(side="right", padx=(15, 5))
+        self.strength_label.pack(side="right", padx=5)
 
         self.strength_slider = ctk.CTkSlider(
             toolbar,
             from_=0,
             to=100,
             number_of_steps=100,
-            width=160,
+            width=130,
             command=self._on_strength_change,
             state="disabled",
         )
         self.strength_slider.set(75)
         self.strength_slider.pack(side="right", padx=5, pady=8)
 
+        # دکمه اعمال رنگ
         self.colorize_button = ctk.CTkButton(
             toolbar,
-            text="اعمال رنگ روی دیوار",
+            text="اعمال رنگ",
             command=self.colorize_current_mask,
             state="disabled",
         )
         self.colorize_button.pack(side="right", padx=8, pady=8)
 
-        self.save_image_button = ctk.CTkButton(
+        # بارگذاری طرح کاغذدیواری
+        self.load_wallpaper_button = ctk.CTkButton(
             toolbar,
-            text="ذخیره تصویر نهایی",
-            command=self.save_final_image,
+            text="بارگذاری طرح",
+            command=self.load_wallpaper,
             state="disabled",
         )
-        self.save_image_button.pack(side="right", padx=8, pady=8)
+        self.load_wallpaper_button.pack(side="right", padx=8, pady=8)
+
+        self.wallpaper_label = ctk.CTkLabel(
+            toolbar,
+            text="طرحی انتخاب نشده",
+        )
+        self.wallpaper_label.pack(side="right", padx=5)
 
     def _set_edit_mode(self, mode):
         """تغییر حالت کار با ماوس."""
@@ -340,6 +377,7 @@ class RoomDesignerApp(ctk.CTk):
             self.current_mask = None
             self.initial_mask = None
             self.colorized_image = None
+            self._update_design_controls()
 
             self.preview_canvas.delete(self.placeholder_id)
 
@@ -645,7 +683,7 @@ class RoomDesignerApp(ctk.CTk):
 
         self.last_brush_position = (image_x, image_y)
         self.save_mask_button.configure(state="normal")
-        self.colorize_button.configure(state="normal")
+        self._update_design_controls()
 
         self.colorized_image = None
 
@@ -720,9 +758,7 @@ class RoomDesignerApp(ctk.CTk):
 
             self.colorized_image = None
 
-            self.choose_color_button.configure(state="normal")
-            self.strength_slider.configure(state="normal")
-            self.colorize_button.configure(state="normal")
+            self._update_design_controls()
 
             self.save_mask_button.configure(state="normal")
             self.reset_mask_button.configure(state="normal")
@@ -867,3 +903,63 @@ class RoomDesignerApp(ctk.CTk):
 
         except Exception as exc:
             messagebox.showerror("خطا در ذخیره تصویر", str(exc))
+
+    def _on_design_mode_change(self):
+        """فعال و غیرفعال کردن ابزارها بر اساس حالت طراحی."""
+
+        self.colorized_image = None
+
+        self._update_design_controls()
+
+        if self.original_image is not None:
+            self._render_image()
+
+    def _update_design_controls(self):
+        """تنظیم وضعیت دکمه‌های طراحی دیوار."""
+
+        is_color_mode = self.design_mode.get() == "color"
+        has_mask = self.current_mask is not None
+
+        # انتخاب رنگ همیشه در حالت رنگ فعال است
+        self.choose_color_button.configure(
+            state="normal" if is_color_mode else "disabled"
+        )
+
+        # تنظیم شدت رنگ
+        self.strength_slider.configure(state="normal" if is_color_mode else "disabled")
+
+        # اعمال رنگ فقط با وجود ماسک
+        self.colorize_button.configure(
+            state="normal" if is_color_mode and has_mask else "disabled"
+        )
+
+        # بارگذاری طرح فقط در حالت کاغذدیواری
+        self.load_wallpaper_button.configure(
+            state="normal" if not is_color_mode else "disabled"
+        )
+
+    def load_wallpaper(self):
+        """بارگذاری تصویر طرح کاغذدیواری."""
+
+        file_path = filedialog.askopenfilename(
+            title="انتخاب طرح کاغذدیواری",
+            filetypes=[
+                ("Image files", "*.jpg *.jpeg *.png"),
+            ],
+        )
+
+        if not file_path:
+            return
+
+        try:
+            self.wallpaper_image = load_image(file_path)
+
+            self.wallpaper_label.configure(text="طرح بارگذاری شد")
+
+            self.status_label.configure(text="طرح کاغذدیواری با موفقیت بارگذاری شد.")
+
+        except Exception as exc:
+            messagebox.showerror(
+                "خطا در بارگذاری طرح",
+                str(exc),
+            )
