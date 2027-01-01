@@ -20,6 +20,7 @@ from core.wall_segmenter import WallSegmenter
 
 from tkinter import colorchooser
 from core.colorizer import colorize_wall
+from core.wallpaper_engine import apply_wallpaper
 
 
 class RoomDesignerApp(ctk.CTk):
@@ -72,6 +73,8 @@ class RoomDesignerApp(ctk.CTk):
 
         # تصویر طرح کاغذدیواری
         self.wallpaper_image = None
+
+        self.wallpaper_result = None
 
         # ساخت رابط کاربری
         self._create_header()
@@ -295,6 +298,14 @@ class RoomDesignerApp(ctk.CTk):
             text="طرحی انتخاب نشده",
         )
         self.wallpaper_label.pack(side="right", padx=5)
+
+        self.apply_wallpaper_button = ctk.CTkButton(
+            toolbar,
+            text="اعمال کاغذدیواری",
+            command=self.apply_wallpaper_to_wall,
+            state="disabled",
+        )
+        self.apply_wallpaper_button.pack(side="right", padx=8, pady=8)
 
     def _set_edit_mode(self, mode):
         """تغییر حالت کار با ماوس."""
@@ -580,6 +591,9 @@ class RoomDesignerApp(ctk.CTk):
 
     def _get_display_image(self):
         """انتخاب تصویر مناسب برای نمایش."""
+
+        if self.wallpaper_result is not None:
+            return self.wallpaper_result
 
         if self.colorized_image is not None:
             return self.colorized_image
@@ -938,6 +952,14 @@ class RoomDesignerApp(ctk.CTk):
             state="normal" if not is_color_mode else "disabled"
         )
 
+        self.apply_wallpaper_button.configure(
+            state=(
+                "normal"
+                if not is_color_mode and has_mask and self.wallpaper_image is not None
+                else "disabled"
+            )
+        )
+
     def load_wallpaper(self):
         """بارگذاری تصویر طرح کاغذدیواری."""
 
@@ -961,5 +983,41 @@ class RoomDesignerApp(ctk.CTk):
         except Exception as exc:
             messagebox.showerror(
                 "خطا در بارگذاری طرح",
+                str(exc),
+            )
+
+    def apply_wallpaper_to_wall(self):
+        """اعمال طرح کاغذدیواری روی دیوار."""
+
+        if self.original_image is None or self.current_mask is None:
+            messagebox.showwarning(
+                "ماسک موجود نیست",
+                "ابتدا دیوارها را تشخیص دهید یا ماسک را دستی ایجاد کنید.",
+            )
+            return
+
+        if self.wallpaper_image is None:
+            messagebox.showwarning(
+                "طرح موجود نیست",
+                "ابتدا یک طرح کاغذدیواری بارگذاری کنید.",
+            )
+            return
+
+        try:
+            self.wallpaper_result = apply_wallpaper(
+                image=self.original_image,
+                mask=self.current_mask,
+                wallpaper=self.wallpaper_image,
+                strength=1.0,
+                tile_scale=0.35,
+            )
+
+            self._render_image()
+
+            self.status_label.configure(text="کاغذدیواری با موفقیت روی دیوار اعمال شد.")
+
+        except Exception as exc:
+            messagebox.showerror(
+                "خطا در اعمال کاغذدیواری",
                 str(exc),
             )
